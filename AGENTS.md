@@ -17,7 +17,7 @@ The client's `CLAUDE.md` in `MM-Version` is the authority on its two Cloudflare 
 
 ## How to run the tests
 
-Tests use Vitest (`KD-test-framework`, §8.2.10 of `docs/design/architectural-design.md`); Worker tests run in Cloudflare's local runtime against a local D1 database and need no Cloudflare account or secret. Run them with `npm test` once the setup pull request in `MM-Version` has added it; until then, run each test by hand.
+Tests use Vitest (`KD-test-framework`, §8.2.10 of `docs/design/architectural-design.md`); Worker tests run in Cloudflare's local runtime against a local D1 database and need no Cloudflare account or secret. Run them with `npm test` (added by `MM-Version` PR #50).
 
 The gate is the static analysis and tests in §8.2.11. Run it from the root of `MM-Version` before saying a change is done:
 
@@ -25,10 +25,11 @@ The gate is the static analysis and tests in §8.2.11. Run it from the root of `
 npm run build
 npx tsc --noEmit -p tsconfig.json
 npx tsc --noEmit -p worker/tsconfig.json
+npx tsc --noEmit -p worker/test/tsconfig.json
 npx eslint --max-warnings 0 App.tsx index.tsx types.ts components services utils hooks
-npx eslint --max-warnings 0 worker/src
+npx eslint --max-warnings 0 worker/src worker/test
 npx prettier --check App.tsx index.tsx types.ts components services utils hooks
-npx prettier --check worker/src
+npx prettier --check worker/src worker/test
 sqlfluff lint worker/migrations
 npm test
 ```
