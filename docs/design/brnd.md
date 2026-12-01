@@ -4,8 +4,8 @@
 **Team:** Team 11
 **Area:** `UC-BRND`
 
-> **Realizes:** `UC-BRND-generate-api-key` (revised for use cases v0.12: `FR-API-key-expiry`, `FR-API-key-expiry-reminder`); `UC-BRND-create-product`, `FR-PROD-brand-scoped-storage`, `FR-PROD-hidden-until-approved`, `FR-PROD-server-checks` (the last three for the products a Brand creates by hand; the imports reuse the same check and storage when they are designed)
-> **Depends on:** `BR-admin-issues-api-key`, `BR-api-key-expiry`, `BR-api-key-expiry-reminder`, `BR-connect-product-system`, `BR-products-brand-only`, `BR-create-organization`, `BR-admin-role`, `BR-submit-product`, `BR-approve-product`, `BR-text-card`, `BR-product-media-limit`, `BR-photo-size`, `BR-brand-categories`; `SEC-authentication`, `SEC-api-key-strength`, `SEC-api-key-ending`, `SEC-brand-isolation`; `KD-api-key-storage`, `KD-photos-copied`
+> **Realizes:** `UC-BRND-generate-api-key` (revised for use cases v0.12: `FR-API-key-expiry`, `FR-API-key-expiry-reminder`); `UC-BRND-create-product`, `FR-PROD-brand-scoped-storage`, `FR-PROD-hidden-until-approved`, `FR-PROD-server-checks` (the last three for the products a Brand creates by hand; the imports reuse the same check and storage when they are designed); `UC-BRND-approve-product` for new products (a Brand's change to a product waits for `UC-BRND-update-product`)
+> **Depends on:** `BR-admin-issues-api-key`, `BR-api-key-expiry`, `BR-api-key-expiry-reminder`, `BR-connect-product-system`, `BR-products-brand-only`, `BR-create-organization`, `BR-admin-role`, `BR-submit-product`, `BR-approve-product`, `BR-text-card`, `BR-product-media-limit`, `BR-photo-size`, `BR-brand-categories`, `BR-multiple-categories`, `BR-results-restart-on-change` (deferred with changes); `SEC-authentication`, `SEC-api-key-strength`, `SEC-api-key-ending`, `SEC-brand-isolation`; `KD-api-key-storage`, `KD-photos-copied`
 > **See:** [use cases](../requirements/use-cases.md#brnd-brand-participation), [specification](../requirements/software-requirements-specification.md), [architecture-of-record](architectural-design.md)
 > **Designed against:** `MM-Version`, branch `tcu-fall-2026-stage`: commit `699a0ac` for `UC-BRND-generate-api-key`; commit `e6b49ca` for `UC-BRND-create-product`
 > **Built:** `UC-BRND-generate-api-key`: `MM-Version` PR #36, commit `c503e5f`; its revision (expiry and days left): `MM-Version` PR #52, trunk `8cc9062`. `UC-BRND-create-product`: `MM-Version` PR #49, commit `b4b26f3`
@@ -37,6 +37,8 @@ _**Write it in this order.** Each step is one person's or one pair's work, and t
 _[One paragraph: what this area does, which components of your [architecture-of-record](architectural-design.md) it lives in, and what it reads from or calls in other areas. Link the container diagram rather than redrawing it. If this design changes the architecture-of-record, say so here and list the change under "Changes to the architecture-of-record" below.]_
 
 The BRND area brings a Brand's products into Market Match and lets the Admin control who may send them. So far this document realizes two use cases. In `UC-BRND-generate-api-key` the Admin issues, replaces, and revokes the API Key a Brand's own system will use to send products (`UC-BRND-send-products`, designed later); it lives in the Identity component, which issues and ends API Keys, with the Admin's screens in the Brands tab of the Admin dashboard. In `UC-BRND-create-product` a signed-in Brand submits one product, its photos as files, to a new Catalog route. The route takes the Brand from the session's Organization and confirms with WorkOS that the user is an active `brand` member of it. It runs the Catalog's product check, the first instance of section 8.2.5, which the imports will call too. It stores the photos in the Media Store through the first code of the Media component. It then writes the product as waiting for Approval, with any new Category, in one D1 batch. Both use cases live in the Application API and the Web Front End ([containers](architectural-design.md#51-containers); [components](architectural-design.md#52-use-case-areas-and-components)). `UC-BRND-create-product` also changes two read routes outside BRND, so that no Consumer sees a waiting product (`FR-PROD-hidden-until-approved`). It also closes the old `POST /api/products` to Brands, which today puts a Brand's product live with no Approval. `UC-BRND-generate-api-key` adds one D1 table, fills section 8.2.2 of the architecture-of-record, extends section 8.2.9, and adds one risk to section 11. Its revision for use cases v0.12 (sixth client meeting), designed against `tcu-fall-2026-stage` at `e086280`, gives every key a length the Admin chooses and an expiry the server checks whenever it reads a key, adds the days left to the Admin's Brand list from one new call, and adds migration `0010`; it changes sections 8.1, 8.2.8, 8.2.9, and 11. `UC-BRND-create-product` adds two columns and an index, extends sections 8.2.1, 8.2.5, and 8.2.8, and adds one risk to section 11 (see "Changes to the architecture-of-record").
+
+In `UC-BRND-approve-product` the Admin opens a new Approvals tab in the Admin dashboard, sees every product waiting for Approval Brand by Brand, previews each as its Card, and approves one, several, or all of a Brand's products, or returns one with a reason. The decisions are made in a new Catalog module, `worker/src/approval.ts`, the only code that changes a product's Approval: each request writes every product's new status and its decision record together in one D1 batch, and checks each product against the version the Admin saw. The slice covers new products only; a Brand's change to a product, and what the Admin sees of it, waits for `UC-BRND-update-product`. Because an approved Brand product becomes visible, this slice also resolves `RISK-category-name-join`: the two Market reads match a Brand's product to a Market by `category_id`, and the Market responses carry their Category names, resolved on the server. It closes the Admin's two routes that move a product between Brands for any product in Approval. It adds one table in migration `0011` and changes sections 8.2.8, 8.2.9, and 11.
 
 ## Components & classes
 
@@ -135,6 +137,38 @@ classDiagram
     class universal_products {
         <<changed table, migration 0009>>
     }
+    class ApprovalQueue {
+        <<new, components/admin/ApprovalQueue.tsx>>
+        +waiting products, Brand by Brand
+        +Card preview, Approve, Return to Brand
+    }
+    class productCard {
+        <<new, utils/productCard.ts>>
+        +productToQuestion(product) Question
+    }
+    class Approvals {
+        <<new, services/apiService.ts>>
+        +list()
+        +decide(decision, items, reason)
+    }
+    class ApprovalRoutes {
+        <<new routes, worker/src/index.ts>>
+        +GET /api/admin/approvals
+        +POST /api/admin/approvals
+    }
+    class approvalModule {
+        <<new, worker/src/approval.ts>>
+        +listWaiting(db)
+        +decide(db, adminId, decision, items, reason, now)
+    }
+    class MarketReads {
+        <<reused, worker/src/index.ts>>
+        +inMarket from catalog.ts
+        +categoryNames on every Market response
+    }
+    class approval_decisions {
+        <<new table, migration 0011>>
+    }
     BrandManagement --> ApiKeys
     BrandManagement --> apiKeyDisplay
     ApiKeys --> ApiKeyRoutes
@@ -151,6 +185,14 @@ classDiagram
     catalogModule --> universal_products
     ConsumerReads --> universal_products
     OldRoutes --> universal_products
+    ApprovalQueue --> Approvals
+    ApprovalQueue --> productCard
+    Approvals --> ApprovalRoutes
+    ApprovalRoutes --> approvalModule
+    approvalModule --> universal_products
+    approvalModule --> approval_decisions
+    MarketReads --> catalogModule
+    MarketReads --> universal_products
 ```
 
 - `worker/migrations/0008_api_keys.sql` (new): creates `api_keys` and its indexes (Data model below).
@@ -178,6 +220,18 @@ For `UC-BRND-create-product`:
 - `services/apiService.ts` (reused): a `BrandCatalog` group. `categories()` uses the `request` helper. `submitProduct` posts `multipart/form-data` the way the existing `upload()` does, and returns the body's `error` and `fields` to the caller on failure (§8.2.1).
 - `components/brand/CreateProductDialog.tsx` (new): the create form, opened by the Brand dashboard's Add Item. It needs no Market, and it never adds the product to any Market's `customItems`, which the old Add Item handler did. It asks for the fields of step 2 and switches between Card and Text Card (3b, 3c). It offers the Brand's Categories from `categories()` and a way to name a new one (3d). It shows each field's message from `fields` beside that field, keeps everything the Brand entered (the chosen photo files included) after any error, and closes without a request on cancel (3a). The existing Add Item modal in `components/BrandDashboard.tsx` stays for editing only, until `UC-BRND-update-product` is designed.
 - The Brand's product list in the Brand dashboard (`components/brand/VendorItemGrid.tsx` and whatever feeds it) shows each product's approval status, so a new product appears as waiting for Approval (POST-4). The data that feeds the list must carry `approvalStatus`. A product from before Approval (`approval_status` NULL) shows no Approval status, never "Approved", because no Admin approved it.
+
+For `UC-BRND-approve-product`:
+
+- `worker/migrations/0011_approval_decisions.sql` (new): creates `approval_decisions` and its index (Data model below). `worker/src/schema.ts` (reused) mirrors it.
+- `worker/src/approval.ts` (new, in the Catalog component, which owns Approval, architecture §5.2): `listWaiting` reads every `WAITING` product; `decide` checks a decision request and records it (Sequence, Key decisions). It is the only code that changes `approval_status` once a product is stored, and the only code that writes `approval_decisions`. `catalog.ts` keeps writing `WAITING` at submission. At `28fda13` no other route writes `approval_status`: `PUT /api/products/:id` reads a fixed list of body fields, and `approval_status`, `approvalStatus`, `category_id`, and `categoryId` are not among them. That stays true: a route that later accepts one of them breaks POST-4, and `APP-no-other-writer` guards it.
+- `worker/src/catalog.ts` (reused): gains `inMarket`, the one rule for whether a product belongs to a Market (API contract), which both Market reads call instead of their two copies of the name match.
+- `worker/src/index.ts` (reused): the two Approval routes, behind `withFreshRole` and `requireRole('admin')`. `GET /api/public/market/:code` and `GET /api/products?marketplace_id=` call `inMarket`. Those two and `GET /api/marketplaces` and `GET /api/marketplaces/:id` return `categoryNames`. `GET /api/metrics/brand` adds `returnReason`. The Admin's `PUT /api/products/:id` and `POST /api/products/bulk-reassign` refuse to move a product in Approval (Key decisions).
+- `services/apiService.ts` (reused): an `Approvals` group, `list()` and `decide(decision, items, reason)`, through the `request` helper; `decide` returns `fields` on a `422`, as `submitProduct` does (§8.2.1).
+- `components/admin/ApprovalQueue.tsx` (new): the Approvals tab, a new `approvals` entry in `navItems` in `components/AdminDashboard.tsx`. It lists the waiting products in one section per Brand, named from the `workosOrgs` the dashboard already loads, or by the Organization id when WorkOS gave no name. Each row shows the product's title, SKU, Category, how it arrived, and when it was submitted (step 2). Each row has a checkbox, and each section a "Select all" and an "Approve selected" (3a). "Select all" selects at most the section's 200 oldest products, the most one request takes, and says how many remain; the Admin approves the rest with a second decision. The tab never splits one selection over several requests, so a decision is always recorded whole or not at all (6b). Opening a row shows the Card preview beside the product's fields, with Approve and Return to Brand. Return to Brand asks for the reason before anything is sent (5a). After every decision the tab removes the recorded products, says how many were approved or that the product was returned, and names each skipped product and why (6a). After a skip it reloads the list: a `CHANGED` product reappears at its new version for the Admin to open again (6a1, back to step 4), and a `REMOVED` or `NOT_WAITING` one is gone (back to step 7). It never resends a skipped product on its own, because that would decide content the Admin has not seen. When nothing is waiting it says so (1a). Nothing in the tab promises the Brand a notice: Market Match sends none (use case, Associated Information).
+- `utils/productCard.ts` (new): `deriveItemType`, `toQuestionMedia`, and `productToQuestion` move here from `App.tsx`, which imports them and behaves as before. The preview renders the existing `components/SwipeCard.tsx` (reused) from `productToQuestion`, with an `onSwipe` that does nothing, so the Admin sees the Card the deck would build (step 4).
+- `App.tsx` (reused): resolves a Market's Category ids to names through the Market's `categoryNames` first, and `globalCategories` only for an id it lacks.
+- `components/brand/VendorItemGrid.tsx` and `components/BrandDashboard.tsx` (reused): a `RETURNED` product shows its `returnReason` beside the Returned badge (POST-3, 5a1); an approved one shows Approved (step 6).
 
 ## Sequence
 
@@ -346,6 +400,63 @@ Every check runs before anything is written, so a refusal at 4a to 4e stores not
 Extension 4d offers to change the existing product instead. This design returns the existing product's id and title, and the dialog names it. The change itself waits for `UC-BRND-update-product`, because today's Edit puts a change live with no Approval (`BR-approve-product`). Until then this design covers 4d only in part, and the offer has a deferred test below.
 
 POST-3, the Admin's list of products waiting for Approval, is that use case's screen (`UC-BRND-approve-product`). This design stores the product as `WAITING`, which is what that list will read. The list itself has a deferred test.
+_Revised 2026-11-29: the list is designed below (`UC-BRND-approve-product` step 2), and the deferred row is now `APP-step-2`._
+
+### UC-BRND-approve-product: approving or returning a submitted product
+
+```mermaid
+sequenceDiagram
+    actor A as Admin
+    participant WEB as Web Front End (ApprovalQueue)
+    participant API as Application API
+    participant AP as approval.ts
+    participant DB as D1
+    A->>WEB: Open Approvals (step 1)
+    WEB->>API: GET /api/admin/approvals
+    API->>API: withFreshRole, requireRole('admin') (PRE-1)
+    API->>AP: listWaiting()
+    AP->>DB: every WAITING product, with updated_at as its version
+    API-->>WEB: 200, the waiting products
+    alt none (1a)
+        WEB-->>A: Nothing is waiting
+    else
+        WEB-->>A: Brand by Brand: title, SKU, Category, how it arrived, submitted at (step 2)
+    end
+    A->>WEB: Open a product (step 3)
+    WEB-->>A: Its Card, built by productToQuestion, beside its fields (step 4)
+    alt approve one (step 5)
+        A->>WEB: Approve
+    else approve many of one Brand (3a)
+        A->>WEB: Select several or all, then Approve selected (3a1)
+    else return (5a)
+        A->>WEB: Return to Brand, with the reason (5a1)
+    end
+    WEB->>API: POST /api/admin/approvals {decision, items: [{id, version}], reason}
+    API->>API: withFreshRole, requireRole('admin') (PRE-1)
+    API->>AP: decide(adminId, decision, items, reason, now)
+    AP->>AP: Check the request, and refuse it whole if any field fails
+    AP->>DB: one batch, two statements, whatever the number of items: insert a decision for each item still WAITING at its version, then set those products' approval_status (steps 6, 3a2, 5a1, POST-4)
+    alt the batch fails (6b)
+        DB-->>AP: error, nothing changed
+        AP-->>API: 500
+    else
+        AP->>DB: which items got a decision in this batch
+        Note over AP: an item with none was removed, changed, or already decided (6a)
+    end
+    API-->>WEB: 200 {recorded, skipped}, or the error
+    WEB-->>A: How many were approved, or that it was returned, each skipped product and why (steps 6, 3a2, 6a), or that nothing was recorded (6b)
+    A->>WEB: The next product (step 7)
+```
+
+The decision and the product's new status are written in the same batch, and both statements match only an item whose product is still `WAITING` at the version the Admin saw, so a product changes Approval exactly when its decision is recorded, never one without the other (POST-4, §8.2.9). After a failed batch (6b) every product is still `WAITING` and the Admin decides them again; with 3a this means none were recorded, which is what the tab says (the developer chose all or nothing over recording product by product, 2026-11-29).
+
+An approved product's `approval_status` becomes `APPROVED`. The approval filter built with `UC-BRND-create-product` then no longer hides it, so it reaches every Market that includes its Category (POST-1), through `inMarket`. A returned product's becomes `RETURNED`: it stays hidden (POST-3, `FR-PROD-hidden-until-approved`), and the Brand's product list shows the reason. The Brand fixes it through `UC-BRND-update-product` (5a1), which is not built: until then a Brand's `PUT /api/products/:id` refuses it (`409 PRODUCT_IN_APPROVAL`), and the Brand can only remove the product and create it again (Open questions).
+
+What this design does not cover, because it needs a Brand's change to a product, which `UC-BRND-update-product` designs: step 2's "new or a change" (every product listed is new), step 4's "what changed", POST-2, and the newer-version half of 6a. Today a product in Approval changes only through the Admin's own `PUT /api/products/:id`, which sets `updated_at` on every write at `28fda13` (content edits and the status toggle alike), so the version check already refuses a decision on content the Admin did not see. A Category rename (`PUT /api/categories/:id`) changes a product's `category` without its `updated_at`; that is safe, because the Card's content is unchanged and the product keeps its `category_id`. Approving or returning does not change `updated_at`. A skipped item's `why` is worked out after the batch, in this order: `REMOVED` if the product is gone, else `NOT_WAITING` if it is no longer `WAITING`, else `CHANGED`. `UC-BRND-update-product`'s design must keep that true: every change to a product changes its `updated_at`. These have deferred rows below.
+
+5b needs no flow: a product has one Category today, the one its Brand chose (`BR-multiple-categories`), and the Admin does not change it (Key decisions, "Nothing in Approval moves between Brands or Categories").
+
+No notice is sent to the Brand. It sees each decision in its product list (use case, Associated Information).
 
 ## API contract
 
@@ -378,6 +489,18 @@ For the revision of `UC-BRND-generate-api-key` (use cases v0.12). Where a row be
 | `POST /api/api-keys/:id/revoke` (revised) | Unchanged | Unchanged | Unchanged | A key past its expiry: `409 KEY_ALREADY_ENDED`, as for any ended key, and its row is written `EXPIRED` if it was not yet. Every other error as built |
 | `POST /api/webhooks/workos`, `organization.deleted` (revised) | Unchanged | Unchanged | As built, except that a key already past its expiry is written `EXPIRED`, not `REVOKED` (\*a1) | Unchanged |
 | A key check for `UC-BRND-send-products` (not an endpoint; designed with that use case) | — | — | — | It must refuse a key whose `effectiveState` is not `ACTIVE`, including one whose `status` column still says `ACTIVE` (2a, POST-5, `SEC-api-key-ending`) |
+
+For `UC-BRND-approve-product`. A product's `version` is its `updated_at` exactly as D1 holds it; the browser sends it back unchanged and never parses it.
+
+| Endpoint or job | Caller (who may) | Request | Success | Errors, by extension |
+| --- | --- | --- | --- | --- |
+| `GET /api/admin/approvals` (new) | The Admin (`withFreshRole`, `requireRole('admin')`) | None | `200`: every product whose `approval_status` is `WAITING`, oldest first, through `serializeProduct`, each with its `orgId`, SKU, title, descriptions, price, Category id and name, `media`, `primaryImage`, `source`, `createdAt`, and `version` (steps 1–4). An empty list when nothing waits (1a). No pagination: one D1 query returns every Brand's waiting products, whatever their number, so the list does not count against `RISK-workers-plan-limits` | Not signed in: `401`. Not the Admin: `403` |
+| `POST /api/admin/approvals` (new) | The Admin, as above | `decision`, `APPROVED` or `RETURNED`; `items`, 1 to 200 entries of `{ id, version }`, no id twice; `reason`, for `RETURNED` only | `200`: `recorded`, the ids decided in this request, and `skipped`, each `{ id, why }` with `why` `REMOVED` (no such product), `CHANGED` (its `version` differs), or `NOT_WAITING` (no longer `WAITING`). Every item is in exactly one of the two (steps 6, 3a2, 5a1, 6a) | Any field fails: `422 INVALID_DECISION` with `fields` (§8.2.1), nothing stored. These fail: `decision` missing or another value; `items` missing, empty, over 200, with an id twice, or an entry without a string `id` and `version`; `RETURNED` with more than one item, named `items` (3a is approval only); `RETURNED` with `reason` missing or, trimmed, empty or over 1,000 characters; `APPROVED` with a non-empty `reason`. 6b, the batch fails: `500` with a fixed message, nothing stored. `401`, `403` as above |
+| `GET /api/metrics/brand` (existing, changed) | Unchanged | Unchanged | Unchanged, except that a `RETURNED` item carries `returnReason`, the reason of its latest `RETURNED` decision, and every other item carries NULL (POST-3) | Unchanged |
+| `GET /api/public/market/:code` and `GET /api/products?marketplace_id=` (existing, changed) | Unchanged | Unchanged | Unchanged, except which products are in the Market, decided by `inMarket` alone: a product is in it when its `marketplace_id` is the Market's; or its `category_id` is one of the Market's Category ids; or its `category_id` is NULL and its `category` equals the name of one of the Market's `'platform'` Categories or one of the Market's entries that is a name, not an id. An entry is an id when it equals the `id` of a `categories` row, and a name otherwise; never by its shape, such as looking like a UUID, as the two copies do today. A product with a `category_id` is never matched by name. The approval and `status` filters are unchanged (POST-1, `RISK-category-name-join`) | Unchanged |
+| `GET /api/public/market/:code`, `GET /api/marketplaces`, `GET /api/marketplaces/:id` (existing, changed) | Unchanged | Unchanged | Unchanged, plus `categoryNames`: each of the Market's Category ids that names a Category, with that Category's name. `categories` is unchanged | Unchanged |
+| `PUT /api/products/:id` (existing, changed) | Unchanged | Unchanged | Unchanged | The Admin, on a product whose `approval_status` is not NULL, with an `org_id`, `brand_id`, or `category` that differs from the product's: `409 PRODUCT_IN_APPROVAL`, nothing changed. The Brand's refusal is as built |
+| `POST /api/products/bulk-reassign` (existing, changed) | Unchanged | Unchanged | Unchanged | Any of `product_ids` with an `approval_status` that is not NULL: `409 PRODUCT_IN_APPROVAL`, naming those ids, nothing changed |
 
 ## Key decisions
 
@@ -466,6 +589,26 @@ The decisions below are for `UC-BRND-create-product`. Decided by Matthew Staffor
 
 **Submitting is not a change to Approval.** Storing a product as `WAITING` writes no audit record of its own; the row's `brand_id` and `created_at` say who submitted it and when. The record §8.2.9 requires starts with the first change to Approval, in `UC-BRND-approve-product`, whose design also settles that the Admin's `PUT /api/products/:id` can overwrite `brand_id`. Rejected: an audit table now, which nothing in this use case would write to.
 
+The decisions below are for `UC-BRND-approve-product`. Decided by Matthew Stafford, 2026-11-29.
+
+**A decision is its own record, written with the status.** Each product decided gets one `approval_decisions` row (Data model), inserted in the same batch that sets its `approval_status`, and never updated or deleted; the Brand's return reason is read from it. Rejected: a reason column on the product, which the next decision overwrites, so the record of who returned it and why is lost (§8.2.9, POST-4). Also rejected: writing the record after the status, which can fail on its own and leave a decision with no record.
+
+**The Admin decides against the version seen.** Each item carries the `updated_at` the Admin's list returned, and both statements in the batch match only `id`, `updated_at = version`, and `approval_status = 'WAITING'`. A product removed, changed, or already decided since the list was read is skipped and named (6a). Rejected: deciding by id alone, which would approve content the Admin never saw once `UC-BRND-update-product` lets a Brand change a waiting product. Also rejected: reading each product and then writing, which two tabs, or a Brand's removal, can slip between (§8.2.8).
+
+**One request is all or nothing; a skip is not a failure.** Every item still waiting at its version is recorded in one batch, or none is (6b). The developer chose this over committing product by product, so 6b1's "reports which were recorded" is always all or none. Skipped products are reported, not refused, so one removed product never blocks the rest of a Brand's batch (3a, 6a).
+
+**Two statements, whatever the number of products.** The batch passes the items as one JSON parameter and joins them with SQLite's `json_each`: one `INSERT INTO approval_decisions … SELECT … FROM universal_products JOIN json_each(?)`, then one `UPDATE universal_products … WHERE id IN (SELECT … FROM json_each(?))` with the same conditions. The decision ids come from `crypto.randomUUID()` in code, passed in the same JSON. Rejected: one insert and one update per product, because 200 products would be 400 queries and the Workers Free plan allows 50 per request (`RISK-workers-plan-limits`, `OI-59`). Also rejected: `IN (?, ?, …)` lists, which D1's 100 bound parameters per statement would cap at about 50 products.
+
+**Return is one product at a time; approve can be many.** `RETURNED` takes one item and its reason, because 3a is approving many and 5a returns "the product" with its own reason. Rejected: returning many with one reason, which no step asks for.
+
+**A Market matches a Brand's product by its Category's id.** `inMarket` matches a product with a `category_id` only by that id, and a product from before (`category_id` NULL) by name, as today, but only against the Market's `'platform'` Categories and its plain-name entries. The Category names themselves come from the server in `categoryNames`, so the deck resolves a Brand's Category it cannot read from `GET /api/categories`. This resolves `RISK-category-name-join` before an approved Brand product is visible (POST-1, `BR-brand-categories`). Rejected: keeping the name match filtered by Organization, because a Market mixes Brands by design. Also rejected: giving everyone a Brand's Categories through `GET /api/categories`, which shows each Brand's Category names to its competitors. Also rejected: matching products from before by every Category name in the Market, because a Market that lists Brand A's "Shirts" would pull in another Organization's older "Shirts". Accepted: two Categories with the same name in one Market show as one choice in the deck, which still shows only that Market's products.
+
+**Nothing in Approval moves between Brands or Categories.** The Admin's `PUT /api/products/:id` refuses a changed `org_id`, `brand_id`, or `category` on any product with an `approval_status`, and `POST /api/products/bulk-reassign` refuses any batch that includes one. This settles what `UC-BRND-create-product`'s "Submitting is not a change to Approval" left to this design: `brand_id` keeps saying who submitted it. Rejected: allowing it, because the Admin could approve a Brand's product into another Brand's Inventory (`SEC-brand-isolation`, `FR-PROD-brand-scoped-storage`), and a changed `category` name would no longer match its `category_id`. The Admin's own products (`approval_status` NULL) move as today. The developer chose this, 2026-11-29.
+
+**The preview is the deck's own Card.** The Approvals tab builds the Card with the same `productToQuestion` the deck uses, moved to `utils/productCard.ts`, and renders `SwipeCard` (step 4). Rejected: a separate preview layout, which could show the Admin something other than what Consumers will see.
+
+**No history screen.** The Admin sees only what is waiting; decided products leave the list. The records are kept, so a screen of past decisions can be added if the client wants one (`OI-81`). Rejected: building it now, which no step asks for.
+
 ## Data model
 
 _[The **change** this area makes to the data: new tables or entities, new columns, the migration that adds them. Draw an ER diagram when there is more than one new table. Do not redraw the domain model; your [specification](../requirements/software-requirements-specification.md) owns it, so link it and show only the change. If the area changes nothing, say "No change" and give the reason in one line; that is a design decision too.]_
@@ -508,6 +651,20 @@ For `UC-BRND-create-product`, `worker/migrations/0009_product_approval.sql` chan
 
 A product this use case creates also sets `org_id` and `brand_id` as in Key decisions; `category` to the Category's name; `media` to `{ type, images, videoUrl }` with `type` `image` for a Card and `text` for a Text Card, the form the Consumer's deck already reads (`deriveItemType` in `App.tsx`); `primary_image` to the first photo; `marketplace_id` NULL, because a product reaches a Market through its Category once approved; `status` `ACTIVE`; and `source` `BRAND_UPLOAD`. `created_at` and `updated_at` are set in code with `new Date().toISOString()`, as for `api_keys`. A new Category is a `categories` row with the session's `org_id`, its `created_at` set the same way. Write the SQL by hand, as for `0008`. The number is `0009` because `0008` is `api_keys`.
 
+For `UC-BRND-approve-product`, `worker/migrations/0011_approval_decisions.sql` creates one table, mirrored in `worker/src/schema.ts`. `universal_products` is unchanged: `approval_status` from `0009` already holds the current state.
+
+| Column | Meaning | Constraint |
+| --- | --- | --- |
+| `id` | The decision's identifier | Primary key, `crypto.randomUUID()` |
+| `product_id` | The product decided | Not null; indexed; no foreign key, so the record outlives a product a Brand deletes |
+| `org_id` | The product's Organization when it was decided | Not null |
+| `decision` | `APPROVED` or `RETURNED` | Not null |
+| `reason` | Why it was returned, trimmed | Not null for `RETURNED`, NULL for `APPROVED` |
+| `product_version` | The `updated_at` the Admin decided against | Not null |
+| `decided_by`, `decided_at` | The Admin's D1 `users.id`; when, UTC, from `toISOString()` | Not null; no foreign key, as for `api_keys`; no column default (§8.2.2) |
+
+No route updates or deletes a row (§8.2.9). The Brand's `returnReason` is the `reason` of the product's latest `RETURNED` row by `decided_at`. `0011` is the number: `0010` is the API Key expiry's (designed and being built), and no open pull request in `MM-Version` adds a migration (checked 2026-11-29). Write the SQL by hand, as for `0008`.
+
 ## Reuse & cross-cutting
 
 _[Which existing services, components, and conventions this area uses rather than rebuilding: authentication, the error handler, email, the clock, another area's service. Cite your architecture-of-record's section 8.2 for each convention by name rather than restating it.]_
@@ -526,6 +683,16 @@ For `UC-BRND-create-product`:
 - **Error handling:** the field list of §8.2.1. **Validation:** in the Catalog only (§8.2.5). **Time:** §8.2.2.
 - **Logging:** never a field's value. Log only the Organization id, the product id, and the photo keys, and on a failed save only the SQLite cause's message or the error's name, as the API Key route does, because a failed insert's Drizzle message lists the product's content (§8.2.7).
 - **Persistence:** migration `0009` and one D1 batch per product (§8.2.8). **Testing** by hand (§8.2.10).
+
+For `UC-BRND-approve-product`:
+
+- **Authentication and authorization:** `withFreshRole`, then `requireRole('admin')` (§8.1). No WorkOS call: deciding needs only the Admin's role.
+- **Responses:** products through the existing `serializeProduct`; Brand names from the dashboard's existing `workosOrgs`.
+- **Error handling:** the field list of §8.2.1. **Validation:** in `approval.ts` only (§8.2.5). **Time:** `now` from the route (§8.2.2).
+- **Logging:** the decision, the count, the product ids, and the Organization ids; never a reason's text, which is the Admin's words to a Brand, and on a failed batch only the SQLite cause's message or the error's name, as for the other routes (§8.2.7).
+- **Persistence:** migration `0011`, one batch per request, the version check (§8.2.8). **Auditing:** `approval_decisions` (§8.2.9).
+- **Front end:** `services/apiService.ts` (§8.2.1, §8.2.3); the deck's `SwipeCard` and its Card mapping.
+- **Testing:** the rows below are automated Vitest tests (§8.2.10, `KD-test-framework`), except those marked manual.
 
 ## Tests
 
@@ -587,7 +754,7 @@ _Each row is an automated Vitest test whose name begins with the row's ID, writt
 | UC-BRND-create-product, WorkOS fails                           | integration | With a wrong `WORKOS_API_KEY` in `.dev.vars`: `502`, nothing stored                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | UC-BRND-create-product PRE-1                                   | integration | Signed out: `401` on both Catalog routes. A Consumer or a Vendor: `403`. A Brand user with no Organization in D1 or the session: `403`                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | UC-BRND-create-product POST-2, `FR-PROD-hidden-until-approved` | integration | A waiting product in a Category that a public Market includes is absent from `GET /api/public/market/:code` and from `GET /api/products` as a Consumer and as a Vendor, with and without `marketplace_id`. A product from before Approval in the same Category is still present. The Admin and the owning Brand still see the waiting product                                                                                                                                                                                                          |
-| UC-BRND-create-product POST-3                                  | deferred    | The Admin's list of waiting products is `UC-BRND-approve-product`'s; added to this list when it is designed                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| UC-BRND-create-product POST-3                                  | deferred    | The Admin's list of waiting products is `UC-BRND-approve-product`'s; covered by `APP-step-2` |
 | UC-BRND-create-product POST-4                                  | integration | The Brand's product list shows the new product as waiting for Approval, for the user who created it and for another Brand user of the same Organization                                                                                                                                                                                                                                                                                                                                                                                                |
 | `FR-PROD-brand-scoped-storage`, `SEC-brand-isolation`          | integration | A submission whose form also carries another Organization's `org_id` and another user's `brand_id` is stored under the session's own; a `categoryId` of another Brand's Category: `422` naming it; `GET /api/brand/categories` returns no other Organization's Category                                                                                                                                                                                                                                                                                |
 | Old route closed                                               | integration | A Brand's `POST /api/products`: `403`, nothing stored; the Admin's: `201` as before                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -595,6 +762,29 @@ _Each row is an automated Vitest test whose name begins with the row's ID, writt
 | Category rename | integration | Two Brands each with a Category named `Shirts` and a waiting product in it: the Admin renames Brand A's, and only Brand A's product's `category` changes. Renaming a `'platform'` Category still renames the products from before that carry its old name |
 | Category list | integration | `GET /api/categories` as a Brand, a Vendor, a Consumer, and signed out returns only `'platform'` Categories; as the Admin, every Category |
 | Owner of a waiting product | integration | A Brand user whose `brand_id` matches a waiting product of another Organization, signed in to their own, does not see it in `GET /api/products` or in `GET /api/metrics/brand`; nor does a Brand that owns a Market the Admin has placed it in (`marketplace_id`) |
+| `APP-main` UC-BRND-approve-product steps 5–6 | integration | The Admin approves one waiting product at its version: `200`, `recorded` holds it, `skipped` is empty; its `approval_status` is `APPROVED`; one `approval_decisions` row, `APPROVED`, `reason` NULL, `product_version` the version sent, decided by the Admin at `now` |
+| `APP-1a` UC-BRND-approve-product 1a | integration and manual | With nothing `WAITING` (approved, returned, and older products only), `GET /api/admin/approvals` returns an empty list. In a browser: the tab says nothing is waiting |
+| `APP-step-2` UC-BRND-approve-product step 2 | integration and manual | Waiting products of two Organizations, an `APPROVED` one, a `RETURNED` one, and one from before Approval: the list holds only the waiting ones, oldest first, each with its `orgId`, Category id and name, `source`, `createdAt`, and `version`. In a browser: one section per Brand, named from WorkOS, or by its id when WorkOS has no name |
+| `APP-step-4` UC-BRND-approve-product step 4 | unit and manual | `productToQuestion` gives a Card with its photos in order and its video link, and a Text Card with no media, the same as the deck built before the move. In a browser: the preview shows the Card a Consumer would see, beside its fields |
+| `APP-3a` UC-BRND-approve-product 3a | integration | Three of a Brand's five waiting products: `recorded` holds the three, three decision rows, and the other two still `WAITING`. All 200 of a Brand's waiting products in one request: `200`, 200 recorded, 200 rows, and the batch ran two statements |
+| `APP-3a-limit` UC-BRND-approve-product 3a, the request | integration and manual | 201 items, an id twice, or an item with no `version`: `422 INVALID_DECISION` naming `items`, nothing stored. In a browser: for a Brand with 250 waiting, "Select all" selects 200 and says 50 remain |
+| `APP-5a` UC-BRND-approve-product 5a | integration | Returning one product with `"  Photo is blurry  "`: `200`; `approval_status` `RETURNED`; the row's `reason` is `Photo is blurry`; the product is still absent from `GET /api/public/market/:code` and from `GET /api/products` as a Consumer |
+| `APP-5a-reason` UC-BRND-approve-product 5a, the reason | integration | `RETURNED` with no reason, only spaces, or 1,001 characters: `422` naming `reason`; 1,000 characters passes. `RETURNED` with two items: `422` naming `items`. `APPROVED` with a reason: `422` naming `reason`. Nothing stored for any refusal |
+| `APP-6a-removed` UC-BRND-approve-product 6a, removed | integration | The Brand deletes a waiting product after the list was read; approving it with two others: the two are recorded, it is skipped `REMOVED`, and no row names it |
+| `APP-6a-changed` UC-BRND-approve-product 6a, changed | integration and manual | The Admin's `PUT /api/products/:id` changes a waiting product's title after the list was read; approving at the old version: skipped `CHANGED`, still `WAITING`, no row. In a browser: the tab reloads and shows the product at its new version, and sends nothing more until the Admin decides again |
+| `APP-6a-decided` UC-BRND-approve-product 6a, already decided | integration | Approving the same item twice, and returning one already approved: the second is skipped `NOT_WAITING`, and exactly one row exists |
+| `APP-6a-update` UC-BRND-approve-product 6a, a newer version from the Brand | deferred | Needs `UC-BRND-update-product`; added when it is designed |
+| `APP-6b` UC-BRND-approve-product 6b | integration | The batch made to fail in the test, with no failure hook in production code (for example, a decision row inserted beforehand with the id the stubbed `crypto.randomUUID` will give): `500` with the fixed message; every product still `WAITING`; no new decision row; the logged line holds no reason text |
+| `APP-POST-1` UC-BRND-approve-product POST-1, in a Market | integration | Brand A's product approved in Brand A's "Shirts": present in `GET /api/public/market/:code` and `GET /api/products?marketplace_id=` for a Market listing that Category's id. Absent from a Market listing only a `'platform'` "Shirts", and from one listing only Brand B's "Shirts". Each Market response's `categoryNames` maps its Category ids to their names |
+| `APP-POST-1-legacy` UC-BRND-approve-product POST-1, older products (regression) | integration | A product from before (`category_id` NULL, `category` `Shirts`) is still in a Market listing the `'platform'` "Shirts" by id and one listing `Shirts` by name, and is not in a Market listing only Brand A's "Shirts". A Market entry that is the id of Brand A's "Shirts" is never read as a name |
+| `APP-POST-1-deck` UC-BRND-approve-product POST-1, the deck | manual | Signed in as a Consumer, and on a public Market's link signed out: a Market listing Brand A's Category shows it by name and deals its approved products |
+| `APP-POST-2` UC-BRND-approve-product POST-2 | deferred | An approved change replacing what Consumers see, and results starting fresh, need `UC-BRND-update-product`; added when it is designed |
+| `APP-step-4-change` UC-BRND-approve-product step 4, what changed | deferred | Needs `UC-BRND-update-product`; added when it is designed |
+| `APP-POST-3` UC-BRND-approve-product POST-3 | integration and manual | After a return, the owning Brand's `GET /api/metrics/brand` carries `RETURNED` and the reason; returned again later with a new reason, it carries the newer one; an approved item carries NULL. Another Brand never receives the product. In a browser: the Brand's list shows the reason beside the Returned badge, and Approved for an approved product |
+| `APP-POST-4` UC-BRND-approve-product POST-4 | integration | Every decision leaves one row with who and when; after a return and the product returning to `WAITING` (set directly in the test) and then being approved, both rows exist and the first is unchanged |
+| `APP-PRE-1` UC-BRND-approve-product PRE-1 | integration | Signed out: `401` on both routes. A Brand, a Vendor, or a Consumer: `403`. An Admin whose role was removed in D1 after signing in: `403`. Nothing stored |
+| `APP-no-other-writer` Only `approval.ts` changes Approval | integration | The Admin's `PUT /api/products/:id` with `approval_status` or `approvalStatus` `APPROVED` on a waiting product, and with `WAITING` on a product from before Approval, and with a `category_id` or `categoryId` of another Brand's Category: `200`, and the product's `approval_status` and `category_id` are unchanged and no decision row exists |
+| `APP-reassign` Nothing in Approval moves | integration | The Admin's `PUT /api/products/:id` changing `org_id`, `brand_id`, or `category` of a `WAITING`, `APPROVED`, or `RETURNED` product: `409 PRODUCT_IN_APPROVAL`, nothing changed; changing its title: `200`. `POST /api/products/bulk-reassign` with one such product among others: `409`, nothing changed. Both on the Admin's own products (`approval_status` NULL): `200` as before |
 
 ## Changes to the architecture-of-record
 
@@ -618,6 +808,12 @@ For `UC-BRND-create-product`:
 - Section 8.2.8, persistence: new migrations continue from `0009`, since `0008` is `api_keys`.
 - Section 11: added `RISK-category-name-join`; `TD-products-live-unchecked` now says that `POST /api/products` is closed to Brands, that `PUT /api/products/:id` refuses a Brand's change to a product in Approval, and that the spreadsheet import and the Brand's change to a product from before Approval remain. `RISK-category-name-join` also covers the Consumer's deck resolving Category ids through `GET /api/categories`.
 
+For `UC-BRND-approve-product`:
+
+- Section 8.2.8, persistence: `0011` is Approval's; approving many products is one batch, all or nothing.
+- Section 8.2.9, auditing: names `approval_decisions` as the record of each change to a product's Approval.
+- Section 11: `RISK-category-name-join` is resolved by this design, once built; `TD-products-live-unchecked` adds that the Admin's `PUT /api/products/:id` and `POST /api/products/bulk-reassign` cannot move a product in Approval.
+
 ## Open questions & risks
 
 _[What this design could not settle and who can, and what could go wrong that you are accepting. A question for the client also goes in [`OPEN-ISSUES.md`](../requirements/OPEN-ISSUES.md).]_
@@ -636,6 +832,10 @@ _[What this design could not settle and who can, and what could go wrong that yo
 - **A photo no product uses.** If a save fails and deleting its photos fails too, the photos stay in the Media Store with nothing pointing at them. Accepted: it is logged, costs only storage, and needs two failures in one request.
 - **Creating a product needs WorkOS.** While WorkOS cannot answer, Brands cannot create products (`502`). Accepted for the reason in Key decisions.
 - **SKU letter case.** Whether `ABC-1` and `abc-1` are one SKU is the client's call (`OI-74`); this design treats them as two. A wrong guess would make a later import create a duplicate or change the wrong product (`ROB-import-resend`).
+- **A returned product cannot be fixed yet.** 5a1 sends the Brand to `UC-BRND-update-product`, which is not built, and the Brand's `PUT /api/products/:id` refuses a product in Approval. Until it is built, a Brand can only delete a returned product and create it again. Building `UC-BRND-update-product` next closes this.
+- **A history of decisions.** The records are kept but no screen shows them; whether the client wants one is `OI-81`.
+- **A Brand can still delete any of its products outright.** `DELETE /api/products/:id` removes the row, which is 6a's "removed" and against `BR-keep-removed-product-data`. That is `UC-BRND-remove-product`'s to replace; the decision records survive it.
+- **Same-named Categories in one Market.** Two Brands' Categories with the same name, both in one Market, appear as one choice in the deck. Accepted: only that Market's products are shown.
 
 ---
 

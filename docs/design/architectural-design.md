@@ -3,7 +3,7 @@
 **Project:** Market Match
 **Team:** Team 11
 **Client:** Demetrie King, Market Match
-**Version:** 0.9
+**Version:** 0.10
 
 ---
 
@@ -43,6 +43,7 @@ _[These are slugs, like every other identifier in your project, so an inserted d
 | 0.7     | 2026-11-18 | Matthew Stafford | `KD-test-framework`: Vitest, with `@cloudflare/vitest-pool-workers` for the Worker; §8.2.10 rewritten so a design's test list is automated tests; `npm test` joins the §8.2.11 gate; `TD-no-tests` being fixed; §8.2.8 numbers a new migration after every open pull request's, not from a fixed number |
 | 0.8     | 2026-11-18 | Matthew Stafford | From the revision of `UC-BRND-generate-api-key` in the BRND design (`docs/design/brnd.md`): an expired API Key in §8.1, decided when the key is read, and access removed meaning the Organization deleted until `OI-77`; §8.2.8 gives `0010` to API Key expiry; §8.2.9 names `system:api-key.expired` and records an after-the-fact change at when it happened; `RISK-workos-org-deleted-event` in §11 covers a Brand whose access is removed while its Organization is kept |
 | 0.9     | 2026-11-29 | Matthew Stafford | `worker/test` type check, lint, and format join the §8.2.11 gate; `KD-test-framework` records the pinned versions and why; `TD-no-tests` fixed by `MM-Version` PR #50, with the first regression test of a built slice in PR #51 |
+| 0.10    | 2026-11-29 | Matthew Stafford | From the BRND design of `UC-BRND-approve-product` (`docs/design/brnd.md`): §8.2.8 gives `0011` to Approval and makes approving many products one batch; §8.2.9 names `approval_decisions`; `RISK-category-name-join` resolved by design and `TD-products-live-unchecked` updated in §11. Numbered 0.10 because PR #43 takes 0.9 |
 
 ---
 
@@ -393,11 +394,11 @@ Log identifiers, never content: no secrets, session tokens, API Keys, or passwor
 
 #### 8.2.8 Persistence and concurrency
 
-Cloudflare D1 is the only database: production and preview use their own D1 databases, and local development (`npm run dev`) uses a local D1 database, never PostgreSQL. Schema changes are Drizzle migrations in `worker/migrations/`, never renamed, because D1 records applied migrations by filename; a new one takes the next number after the highest in `worker/migrations/` on `tcu-fall-2026-stage` and in any open pull request, so two branches never claim the same number (`0008` is `api_keys`, `0009` is `UC-BRND-create-product`'s, `0010` is the API Key expiry's). A change that writes several rows (a sending, approving many products at once) commits each product's rows together, so a product is never half-stored; a sending stopped partway is completed by sending it again, matched by SKU (`ROB-import-resend`). When two people act on one record, the later action is checked against the version it was based on and refused if that version changed (`UC-BRND-approve-product` extension 6a).
+Cloudflare D1 is the only database: production and preview use their own D1 databases, and local development (`npm run dev`) uses a local D1 database, never PostgreSQL. Schema changes are Drizzle migrations in `worker/migrations/`, never renamed, because D1 records applied migrations by filename; a new one takes the next number after the highest in `worker/migrations/` on `tcu-fall-2026-stage` and in any open pull request, so two branches never claim the same number (`0008` is `api_keys`, `0009` is `UC-BRND-create-product`'s, `0010` is the API Key expiry's, `0011` is `UC-BRND-approve-product`'s). A change that writes several rows (a sending, approving many products at once) commits each product's rows together, so a product is never half-stored; approving many products at once records every decision in one batch or none (`UC-BRND-approve-product` 6b); a sending stopped partway is completed by sending it again, matched by SKU (`ROB-import-resend`). When two people act on one record, the later action is checked against the version it was based on and refused if that version changed (`UC-BRND-approve-product` extension 6a).
 
 #### 8.2.9 Auditing
 
-Every change to a product's Approval, an API Key's status, or a product's removal records who made it (a user ID, the API Key's ID for a sending, or the name of the system event that made it, such as `workos:organization.deleted`, or `system:api-key.expired` for a key that reached its expiry) and when, in D1, and the record is never edited. A change the system records after the fact, such as an expiry written when the key is next read, records when it happened, not when it was noticed. Why: the BRND use cases require it (their POST conditions), and a refused sending with an ended key is recorded so the Admin can see it (`UC-BRND-send-products` extension 2a).
+Every change to a product's Approval, an API Key's status, or a product's removal records who made it (a user ID, the API Key's ID for a sending, or the name of the system event that made it, such as `workos:organization.deleted`, or `system:api-key.expired` for a key that reached its expiry) and when, in D1, and the record is never edited. A product's Approval is recorded in `approval_decisions`, one row per decision, written in the same batch as the product's `approval_status`. A change the system records after the fact, such as an expiry written when the key is next read, records when it happened, not when it was noticed. Why: the BRND use cases require it (their POST conditions), and a refused sending with an ended key is recorded so the Admin can see it (`UC-BRND-send-products` extension 2a).
 
 #### 8.2.10 Testing
 
