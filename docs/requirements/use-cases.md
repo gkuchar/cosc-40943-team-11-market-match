@@ -1669,7 +1669,7 @@ The Brand sees each decision in its list of submitted products. Market Match sen
 How the Admin hands the key to the Brand happens outside Market Match.
 
 **Current state in the client's repository:**
-- Generating, replacing, and revoking a key are built (`MM-Version` PR #36), with no expiry and no countdown. Nothing accepts a key yet: `UC-BRND-send-products` is not built.
+- Generating, replacing, and revoking a key are built (`MM-Version` PR #36), and so are the expiry and the days left shown next to each Brand (`MM-Version` PR #52). Nothing accepts a key yet: `UC-BRND-send-products` is not built. The reminder beyond the countdown waits on `OI-76`.
 
 **Related Use Cases:**
 - `UC-BRND-send-products`: what the API Key is for.

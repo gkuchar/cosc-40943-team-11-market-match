@@ -17,7 +17,7 @@ The client's `CLAUDE.md` in `MM-Version` is the authority on its two Cloudflare 
 
 ## How to run the tests
 
-Tests use Vitest (`KD-test-framework`, §8.2.10 of `docs/design/architectural-design.md`); Worker tests run in Cloudflare's local runtime against a local D1 database and need no Cloudflare account or secret. Run them with `npm test` once the setup pull request in `MM-Version` has added it; until then, run each test by hand.
+Tests use Vitest (`KD-test-framework`, §8.2.10 of `docs/design/architectural-design.md`); Worker tests run in Cloudflare's local runtime against a local D1 database and need no Cloudflare account or secret. Run them with `npm test` (added by `MM-Version` PR #50).
 
 The gate is the static analysis and tests in §8.2.11. Run it from the root of `MM-Version` before saying a change is done:
 
@@ -25,10 +25,11 @@ The gate is the static analysis and tests in §8.2.11. Run it from the root of `
 npm run build
 npx tsc --noEmit -p tsconfig.json
 npx tsc --noEmit -p worker/tsconfig.json
+npx tsc --noEmit -p worker/test/tsconfig.json
 npx eslint --max-warnings 0 App.tsx index.tsx types.ts components services utils hooks
-npx eslint --max-warnings 0 worker/src
+npx eslint --max-warnings 0 worker/src worker/test
 npx prettier --check App.tsx index.tsx types.ts components services utils hooks
-npx prettier --check worker/src
+npx prettier --check worker/src worker/test
 sqlfluff lint worker/migrations
 npm test
 ```
@@ -59,6 +60,7 @@ The binding conventions live once, in §8.2 of `docs/design/architectural-design
 - **Cite, never copy.** Refer to `UC-*`, `BR-*`, `FR-*`, quality attributes, and `KD-*` by ID and path.
 - **Pin or derive.** If guessing a detail wrong would violate a requirement, the spec or design pins it; otherwise derive it from the conventions.
 - **Code is evidence, never authority.** Behavior read back from `MM-Version` that nobody specified is not a requirement until the client calls it intended.
+- **Cite the decision that makes a field optional or required.** Never mark a field optional because today's form or database allows it empty; if no `R*`, `BR-*`, or client meeting decides it, add an open issue to `docs/requirements/OPEN-ISSUES.md` instead (§8.2.5; from [review of #35](https://github.com/gkuchar/cosc-40943-team-11-market-match/pull/35#discussion_r4566516549)).
 - **The client owns `main` in `MM-Version`.** Nothing merges into it without his consent. When pulling his changes from `main` conflicts with ours, ask him how to resolve it.
 
 ### Running more than one agent
