@@ -3,7 +3,7 @@
 **Project:** Market Match
 **Team:** 11
 **Client:** Demetrie King
-**Version:** 0.13
+**Version:** 0.14
 
 ---
 
@@ -42,6 +42,7 @@ _Within one use case, `PRE-1`, `POST-1`, and the step numbers are local and may 
 | 2026-11-16 | 0.11    | From the design of `UC-BRND-create-product` (`docs/design/brnd.md`): 3d1 stores a new Category with the product at step 5, so it no longer contradicts 5a; 3b1 says a Text Card's title is its text and the other fields of step 2 are still asked for; set the title limit at 100 characters; moved the video note out of the Associated Information table, which it had split; SKU letter case is `OI-74` | Matthew Stafford |
 | 2026-11-18 | 0.12    | Filed the sixth client meeting: `UC-BRND-generate-api-key` keys expire after a length the Admin chooses (step 1, extensions 1c and \*b, POST-5), the Admin sees the days left until the Brand sends products (\*c), and \*a follows how the client actually removes a Brand; `UC-BRND-send-products` 2a refuses an expired key; a waiting change leaves Consumers seeing the last approved version (`UC-BRND-update-product` POST-2, `UC-PROD-view-product-details`, `UC-BRND-approve-product`), resolving `OI-35` | Matthew Stafford |
 | 2026-11-18 | 0.13    | From the design of the API Key expiry: `UC-BRND-generate-api-key` records who ended a key and when for an expired key too (Associated Information), as \*b and §8.2.9 already require | Matthew Stafford |
+| 2026-12-01 | 0.14    | From the build of `UC-BRND-approve-product` (`MM-Version` #54): its return reason is shown to the Admin as well as the product's Brand (Associated Information), since the Admin made it and can view the Brand dashboard | Matthew Stafford |
 
 ---
 
@@ -1572,7 +1573,7 @@ A removed product's SKU is free again: a later product with that SKU, by hand, s
 |---|---|---|---|---|
 | Product or change reference | Identifier | Required; one or more; each must be waiting for Approval | Admin only | Approval |
 | Decision | Enumeration | Required; `APPROVED` or `RETURNED` | Admin only | Approval |
-| Reason | String | Required when returned | Shown to the product's Brand only | Approval |
+| Reason | String | Required when returned | Shown to the product's Brand and the Admin only | Approval |
 | Decided by | Identifier | Set by the system | Recorded for every decision | Admin |
 | Decided at | Timestamp | Set by the system | Recorded for every decision | Approval |
 
